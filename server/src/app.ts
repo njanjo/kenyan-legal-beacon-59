@@ -92,6 +92,38 @@ export function createApp(): express.Express {
     }),
   );
 
+  // TEMPORARY LOCKDOWN — serve 404 on all routes until launch. Remove this block to undo.
+  // Option A: every URL (pages + /api/*, including /) returns HTTP 404 with 404.html,
+  // except /404.html itself (200, avoids an infinite loop). Static SPA + API routes
+  // below are intentionally unreachable while this is active.
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const distDir = process.env.STATIC_DIR
+    ? path.resolve(process.env.STATIC_DIR)
+    : path.resolve(moduleDir, '..', '..', 'dist');
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const lockdownFile = path.join(distDir, '404.html');
+    if (req.path === '/404.html') {
+      // Serve directly (200) instead of next(): the static SPA block below is
+      // guarded by dist/index.html existing, so next() could fall through to
+      // the SPA fallback or Express's default error page.
+      if (fs.existsSync(lockdownFile)) {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        res.status(200).sendFile(lockdownFile);
+        return;
+      }
+      res.status(404).type('html').send('<h1>404 – Page not found</h1>');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (fs.existsSync(lockdownFile)) {
+      res.status(404).sendFile(lockdownFile);
+      return;
+    }
+    res.status(404).type('html').send('<h1>404 – Page not found</h1>');
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });
   });
@@ -213,10 +245,8 @@ export function createApp(): express.Express {
   // compiled file at server/dist). Override with STATIC_DIR if relocated.
   // Locally in dev the dist folder may be absent — then this block is skipped
   // entirely and the Vite dev server serves the UI as before.
-  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-  const distDir = process.env.STATIC_DIR
-    ? path.resolve(process.env.STATIC_DIR)
-    : path.resolve(moduleDir, '..', '..', 'dist');
+  // NOTE: distDir/moduleDir are resolved in the TEMPORARY LOCKDOWN block above
+  // and reused here (unreachable while lockdown is active).
 
   if (fs.existsSync(path.join(distDir, 'index.html'))) {
     app.use(
